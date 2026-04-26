@@ -17,8 +17,10 @@ public partial class MainForm : Form
     private Button _btnCopy = null!;
     private Button _btnExport = null!;
     private Button _btnCopyVin = null!;
+    private Button _btnClearHistory = null!;
     private CheckBox _autoDecode = null!;
     private Label _status = null!;
+    private ListBox _historyList = null!;
     private string _lastVin = "";
 
     // Indeksy pol wyswietlanych w wynikach (pozostale ukryte).
@@ -26,13 +28,40 @@ public partial class MainForm : Form
     // 7=A numer rej., 8=D.1 marka, 9=D.2 typ, 12=D.3 model, 13=E VIN,
     // 49=P.2 maks. moc, 50=P.3 paliwo, 56=Rok produkcji.
     private static readonly int[] VisibleFieldIndices = { 7, 8, 9, 12, 13, 49, 50, 56 };
-    private const int VinFieldIndex = 13;
+    private const int VinFieldIndex   = 13;
+    private const int MarkaFieldIndex = 8;
+    private const int ModelFieldIndex = 12;
+    private const int RegFieldIndex   = 7;
+    private const int MaxHistoryItems = 20;
+
+    // Wpis historii - przechowuje juz przefiltrowane pola (etykieta + wartosc)
+    // zeby kliknięcie w historie szybko przywrocilo widok bez ponownego dekodowania.
+    private sealed class HistoryEntry
+    {
+        public DateTime Timestamp { get; set; }
+        public string Vin    { get; set; } = "";
+        public string Marka  { get; set; } = "";
+        public string Model  { get; set; } = "";
+        public string Reg    { get; set; } = "";
+        public List<(string Label, string Value)> Fields { get; set; } = new();
+
+        public override string ToString()
+        {
+            string brand = string.IsNullOrEmpty(Marka) ? "?" : Marka;
+            string mdl   = string.IsNullOrEmpty(Model) ? ""  : " " + Model;
+            string vin   = string.IsNullOrEmpty(Vin)   ? "(brak VIN)" : Vin;
+            return $"{Timestamp:HH:mm:ss}   {Reg,-10}   {brand}{mdl}   |   {vin}";
+        }
+    }
+
+    private readonly List<HistoryEntry> _history = new();
+    private bool _restoringFromHistory = false;
 
     public MainForm()
     {
         InitializeComponent();
         Text = "Dekoder Aztec - Polski Dowod Rejestracyjny";
-        Width = 1100;
+        Width = 1280;
         Height = 760;
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 9.5f);
@@ -132,7 +161,7 @@ public partial class MainForm : Form
         btnPanel.Height = 38;
         root.Controls.Add(btnPanel, 0, 2);
 
-        // Output - tabela
+        // Output - tabela + panel historii (SplitContainer)
         var outputGroup = new GroupBox { Text = "Zdekodowane pola", Dock = DockStyle.Fill };
         var outerPanel = new TableLayoutPanel
         {
@@ -143,6 +172,16 @@ public partial class MainForm : Form
         outerPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         outerPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         outerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        var splitOutput = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Vertical,   // pionowa linia podzialu - lewy/prawy panel
+            SplitterDistance = 720,
+            SplitterWidth = 6,
+            FixedPanel = FixedPanel.Panel2,
+            Panel2MinSize = 240,
+        };
 
         _grid = new DataGridView
         {
@@ -169,7 +208,53 @@ public partial class MainForm : Form
             Name = "Value", HeaderText = "Wartosc", FillWeight = 65,
             DefaultCellStyle = new DataGridViewCellStyle { Font = new Font("Segoe UI", 10f, FontStyle.Bold) },
         });
-        outerPanel.Controls.Add(_grid, 0, 0);
+        splitOutput.Panel1.Controls.Add(_grid);
+
+        // Panel historii (prawa strona)
+        var historyPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            Padding = new Padding(8, 0, 0, 0),
+        };
+        historyPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        historyPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        historyPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        historyPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        var historyHeader = new Label
+        {
+            Text = "Ostatnie skany (kliknij aby przywrocic)",
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Dock = DockStyle.Fill,
+            Height = 22,
+            ForeColor = Color.FromArgb(60, 60, 60),
+        };
+        historyPanel.Controls.Add(historyHeader, 0, 0);
+
+        _historyList = new ListBox
+        {
+            Dock = DockStyle.Fill,
+            Font = new Font("Consolas", 9f),
+            BorderStyle = BorderStyle.FixedSingle,
+            IntegralHeight = false,
+        };
+        _historyList.SelectedIndexChanged += OnHistorySelected;
+        historyPanel.Controls.Add(_historyList, 0, 1);
+
+        _btnClearHistory = new Button
+        {
+            Text = "Wyczysc historie",
+            Dock = DockStyle.Fill,
+            Height = 28,
+            Margin = new Padding(0, 6, 0, 0),
+        };
+        _btnClearHistory.Click += OnClearHistory;
+        historyPanel.Controls.Add(_btnClearHistory, 0, 2);
+
+        splitOutput.Panel2.Controls.Add(historyPanel);
+        outerPanel.Controls.Add(splitOutput, 0, 0);
 
         var outBtns = new FlowLayoutPanel
         {
@@ -348,8 +433,10 @@ public partial class MainForm : Form
             return;
         }
 
-        // Pokaz tylko wybrane pola (w ustalonej kolejnosci).
+        // Pokaz tylko wybrane pola (w ustalonej kolejnosci) i zbierz dane do historii.
         _lastVin = "";
+        var entry = new HistoryEntry { Timestamp = DateTime.Now };
+
         foreach (int idx in VisibleFieldIndices)
         {
             if (idx >= res.Fields.Count) continue;
@@ -362,11 +449,15 @@ public partial class MainForm : Form
                 _grid.Rows[rowIdx].Cells[1].Style.ForeColor = Color.Silver;
                 _grid.Rows[rowIdx].Cells[1].Style.Font = new Font("Segoe UI", 10f, FontStyle.Italic);
             }
-            if (idx == VinFieldIndex && !string.IsNullOrEmpty(f.Value) && f.Value != "---")
-            {
-                _lastVin = f.Value;
-            }
+            entry.Fields.Add((f.Label, display));
+
+            if (idx == VinFieldIndex   && !string.IsNullOrEmpty(f.Value) && f.Value != "---") { _lastVin = f.Value; entry.Vin   = f.Value; }
+            if (idx == MarkaFieldIndex && !string.IsNullOrEmpty(f.Value) && f.Value != "---") entry.Marka = f.Value;
+            if (idx == ModelFieldIndex && !string.IsNullOrEmpty(f.Value) && f.Value != "---") entry.Model = f.Value;
+            if (idx == RegFieldIndex   && !string.IsNullOrEmpty(f.Value) && f.Value != "---") entry.Reg   = f.Value;
         }
+
+        AddToHistory(entry);
 
         // Auto-copy VIN do schowka
         string vinMsg;
@@ -392,6 +483,66 @@ public partial class MainForm : Form
         _input.Focus();
 
         SetStatus($"Zdekodowano. {vinMsg}. Gotowe na kolejny skan.", false);
+    }
+
+    private void AddToHistory(HistoryEntry entry)
+    {
+        // Najnowszy na gorze. Limit MaxHistoryItems.
+        _history.Insert(0, entry);
+        if (_history.Count > MaxHistoryItems)
+        {
+            _history.RemoveAt(_history.Count - 1);
+        }
+        RefreshHistoryList();
+    }
+
+    private void RefreshHistoryList()
+    {
+        _restoringFromHistory = true;
+        try
+        {
+            _historyList.BeginUpdate();
+            _historyList.Items.Clear();
+            foreach (var h in _history) _historyList.Items.Add(h);
+            _historyList.SelectedIndex = -1;
+            _historyList.EndUpdate();
+        }
+        finally
+        {
+            _restoringFromHistory = false;
+        }
+    }
+
+    private void OnHistorySelected(object? sender, EventArgs e)
+    {
+        if (_restoringFromHistory) return;
+        int sel = _historyList.SelectedIndex;
+        if (sel < 0 || sel >= _history.Count) return;
+
+        var h = _history[sel];
+        _grid.Rows.Clear();
+        foreach (var (label, value) in h.Fields)
+        {
+            int rowIdx = _grid.Rows.Add(label, value);
+            if (value == "(puste)")
+            {
+                _grid.Rows[rowIdx].Cells[1].Style.ForeColor = Color.Silver;
+                _grid.Rows[rowIdx].Cells[1].Style.Font = new Font("Segoe UI", 10f, FontStyle.Italic);
+            }
+        }
+        _lastVin = h.Vin;
+        SetStatus($"Przywrocono z historii: {h.Reg} {h.Marka} {h.Model} (VIN: {(string.IsNullOrEmpty(h.Vin) ? "brak" : h.Vin)})", false);
+    }
+
+    private void OnClearHistory(object? sender, EventArgs e)
+    {
+        if (_history.Count == 0) return;
+        var dr = MessageBox.Show(this, "Wyczyscic historie ostatnich skanow?",
+                                 "Potwierdzenie", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (dr != DialogResult.Yes) return;
+        _history.Clear();
+        RefreshHistoryList();
+        SetStatus("Historia wyczyszczona.", false);
     }
 
     private void OnCopyVin(object? sender, EventArgs e)
