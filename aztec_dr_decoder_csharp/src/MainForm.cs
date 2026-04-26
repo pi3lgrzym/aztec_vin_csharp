@@ -234,6 +234,43 @@ public partial class MainForm : Form
             IntegralHeight = false,
         };
         _historyList.SelectedIndexChanged += OnHistorySelected;
+
+        // Menu kontekstowe (prawy przycisk myszy) z opcja kopiowania VIN
+        var historyMenu = new ContextMenuStrip();
+        var miCopyVin = new ToolStripMenuItem("Kopiuj VIN do schowka")
+        {
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+        };
+        var miCopyAll = new ToolStripMenuItem("Kopiuj wszystkie pola");
+        var miSeparator = new ToolStripSeparator();
+        var miRemove = new ToolStripMenuItem("Usun ten wpis z historii");
+        miCopyVin.Click += OnHistoryCopyVin;
+        miCopyAll.Click += OnHistoryCopyAll;
+        miRemove.Click  += OnHistoryRemove;
+        historyMenu.Items.Add(miCopyVin);
+        historyMenu.Items.Add(miCopyAll);
+        historyMenu.Items.Add(miSeparator);
+        historyMenu.Items.Add(miRemove);
+
+        // Przy prawym kliknieciu zaznacz pozycje pod kursorem (zeby menu dotyczylo tej, ktora user klikna),
+        // a jesli klikniecie poza pozycjami - menu nie pokazuje sie.
+        _historyList.MouseDown += (s, e) =>
+        {
+            if (e.Button != MouseButtons.Right) return;
+            int idx = _historyList.IndexFromPoint(e.Location);
+            if (idx < 0 || idx >= _history.Count) return;
+            _historyList.SelectedIndex = idx;
+        };
+        _historyList.ContextMenuStrip = historyMenu;
+        // Otwieraj menu tylko gdy cos jest zaznaczone (i jest to prawdziwy wpis)
+        historyMenu.Opening += (s, e) =>
+        {
+            if (_historyList.SelectedIndex < 0 || _historyList.SelectedIndex >= _history.Count)
+            {
+                e.Cancel = true;
+            }
+        };
+
         historyPanel.Controls.Add(_historyList, 0, 1);
 
         _btnClearHistory = new Button
@@ -525,6 +562,59 @@ public partial class MainForm : Form
         }
         _lastVin = h.Vin;
         SetStatus($"Przywrocono z historii: {h.Reg} {h.Marka} {h.Model} (VIN: {(string.IsNullOrEmpty(h.Vin) ? "brak" : h.Vin)})", false);
+    }
+
+    private void OnHistoryCopyVin(object? sender, EventArgs e)
+    {
+        int sel = _historyList.SelectedIndex;
+        if (sel < 0 || sel >= _history.Count) return;
+        var h = _history[sel];
+        if (string.IsNullOrEmpty(h.Vin))
+        {
+            SetStatus("Wybrany wpis nie ma numeru VIN.", true);
+            return;
+        }
+        try
+        {
+            Clipboard.SetText(h.Vin);
+            _lastVin = h.Vin;
+            SetStatus($"Skopiowano VIN do schowka: {h.Vin}  ({h.Reg} {h.Marka} {h.Model})", false);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Nie udalo sie skopiowac do schowka: " + ex.Message, true);
+        }
+    }
+
+    private void OnHistoryCopyAll(object? sender, EventArgs e)
+    {
+        int sel = _historyList.SelectedIndex;
+        if (sel < 0 || sel >= _history.Count) return;
+        var h = _history[sel];
+        var sb = new System.Text.StringBuilder();
+        foreach (var (label, value) in h.Fields)
+        {
+            sb.AppendLine($"{label}: {value}");
+        }
+        if (sb.Length == 0) return;
+        try
+        {
+            Clipboard.SetText(sb.ToString());
+            SetStatus($"Skopiowano wszystkie pola wpisu do schowka.", false);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Nie udalo sie skopiowac do schowka: " + ex.Message, true);
+        }
+    }
+
+    private void OnHistoryRemove(object? sender, EventArgs e)
+    {
+        int sel = _historyList.SelectedIndex;
+        if (sel < 0 || sel >= _history.Count) return;
+        _history.RemoveAt(sel);
+        RefreshHistoryList();
+        SetStatus("Usunieto wpis z historii.", false);
     }
 
     private void OnClearHistory(object? sender, EventArgs e)
