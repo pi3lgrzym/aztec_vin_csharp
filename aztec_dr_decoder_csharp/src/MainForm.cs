@@ -177,10 +177,22 @@ public partial class MainForm : Form
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,   // pionowa linia podzialu - lewy/prawy panel
-            SplitterDistance = 720,
             SplitterWidth = 6,
             FixedPanel = FixedPanel.Panel2,
+            Panel1MinSize = 320,
             Panel2MinSize = 240,
+        };
+        // SplitterDistance ustawiamy dopiero po zaladowaniu okna,
+        // gdy SplitContainer ma juz wlasciwy Width (inaczej InvalidOperationException).
+        Load += (_, _) =>
+        {
+            int target = splitOutput.Width - 300;
+            int min = splitOutput.Panel1MinSize;
+            int max = splitOutput.Width - splitOutput.Panel2MinSize - splitOutput.SplitterWidth;
+            if (max < min) max = min;
+            if (target < min) target = min;
+            if (target > max) target = max;
+            splitOutput.SplitterDistance = target;
         };
 
         _grid = new DataGridView
