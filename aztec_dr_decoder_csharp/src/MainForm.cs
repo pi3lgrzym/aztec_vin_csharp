@@ -161,49 +161,20 @@ public partial class MainForm : Form
         btnPanel.Height = 38;
         root.Controls.Add(btnPanel, 0, 2);
 
-        // Output - tabela + panel historii (SplitContainer)
+        // Output - tabela + panel historii (TableLayoutPanel zamiast SplitContainer,
+        // bo SplitContainer ma agresywna walidacje SplitterDistance/MinSize ktora
+        // czasem rzuca InvalidOperationException jeszcze przed pokazaniem okna).
         var outputGroup = new GroupBox { Text = "Zdekodowane pola", Dock = DockStyle.Fill };
         var outerPanel = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 1,
+            ColumnCount = 2,
             RowCount = 2,
         };
         outerPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         outerPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        outerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-
-        var splitOutput = new SplitContainer
-        {
-            Dock = DockStyle.Fill,
-            Orientation = Orientation.Vertical,   // pionowa linia podzialu - lewy/prawy panel
-            SplitterWidth = 6,
-            FixedPanel = FixedPanel.Panel2,
-        };
-        // Wszystkie wlasciwosci rozmiarowe ustawiamy dopiero po zaladowaniu okna,
-        // gdy SplitContainer ma juz wlasciwy Width. Inaczej walidator wewnetrzny
-        // (Panel1MinSize/Panel2MinSize/SplitterDistance) wyrzuca InvalidOperationException
-        // bo domyslny Width jest mniejszy niz nasze min sizes.
-        Load += (_, _) =>
-        {
-            int width = splitOutput.Width;
-            // Ustaw min size na bezpieczne wartosci uzaleznione od dostepnej szerokosci
-            int safePanel1Min = Math.Min(320, Math.Max(80, width / 4));
-            int safePanel2Min = Math.Min(240, Math.Max(80, width / 4));
-            splitOutput.Panel1MinSize = safePanel1Min;
-            splitOutput.Panel2MinSize = safePanel2Min;
-
-            int target = width - 300;
-            int min = splitOutput.Panel1MinSize;
-            int max = width - splitOutput.Panel2MinSize - splitOutput.SplitterWidth;
-            if (max < min) max = min;
-            if (target < min) target = min;
-            if (target > max) target = max;
-            if (target > 0)
-            {
-                try { splitOutput.SplitterDistance = target; } catch { /* ignore */ }
-            }
-        };
+        outerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); // wyniki
+        outerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 320)); // historia (staly 320px)
 
         _grid = new DataGridView
         {
@@ -230,7 +201,7 @@ public partial class MainForm : Form
             Name = "Value", HeaderText = "Wartosc", FillWeight = 65,
             DefaultCellStyle = new DataGridViewCellStyle { Font = new Font("Segoe UI", 10f, FontStyle.Bold) },
         });
-        splitOutput.Panel1.Controls.Add(_grid);
+        outerPanel.Controls.Add(_grid, 0, 0);
 
         // Panel historii (prawa strona)
         var historyPanel = new TableLayoutPanel
@@ -275,8 +246,7 @@ public partial class MainForm : Form
         _btnClearHistory.Click += OnClearHistory;
         historyPanel.Controls.Add(_btnClearHistory, 0, 2);
 
-        splitOutput.Panel2.Controls.Add(historyPanel);
-        outerPanel.Controls.Add(splitOutput, 0, 0);
+        outerPanel.Controls.Add(historyPanel, 1, 0);
 
         var outBtns = new FlowLayoutPanel
         {
@@ -305,6 +275,7 @@ public partial class MainForm : Form
         outBtns.Controls.Add(_btnExport);
         outBtns.Height = 38;
         outerPanel.Controls.Add(outBtns, 0, 1);
+        outerPanel.SetColumnSpan(outBtns, 2);   // pasek przyciskow rozciaga sie na obie kolumny
 
         outputGroup.Controls.Add(outerPanel);
         root.Controls.Add(outputGroup, 0, 3);
