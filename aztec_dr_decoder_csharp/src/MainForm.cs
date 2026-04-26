@@ -179,20 +179,30 @@ public partial class MainForm : Form
             Orientation = Orientation.Vertical,   // pionowa linia podzialu - lewy/prawy panel
             SplitterWidth = 6,
             FixedPanel = FixedPanel.Panel2,
-            Panel1MinSize = 320,
-            Panel2MinSize = 240,
         };
-        // SplitterDistance ustawiamy dopiero po zaladowaniu okna,
-        // gdy SplitContainer ma juz wlasciwy Width (inaczej InvalidOperationException).
+        // Wszystkie wlasciwosci rozmiarowe ustawiamy dopiero po zaladowaniu okna,
+        // gdy SplitContainer ma juz wlasciwy Width. Inaczej walidator wewnetrzny
+        // (Panel1MinSize/Panel2MinSize/SplitterDistance) wyrzuca InvalidOperationException
+        // bo domyslny Width jest mniejszy niz nasze min sizes.
         Load += (_, _) =>
         {
-            int target = splitOutput.Width - 300;
+            int width = splitOutput.Width;
+            // Ustaw min size na bezpieczne wartosci uzaleznione od dostepnej szerokosci
+            int safePanel1Min = Math.Min(320, Math.Max(80, width / 4));
+            int safePanel2Min = Math.Min(240, Math.Max(80, width / 4));
+            splitOutput.Panel1MinSize = safePanel1Min;
+            splitOutput.Panel2MinSize = safePanel2Min;
+
+            int target = width - 300;
             int min = splitOutput.Panel1MinSize;
-            int max = splitOutput.Width - splitOutput.Panel2MinSize - splitOutput.SplitterWidth;
+            int max = width - splitOutput.Panel2MinSize - splitOutput.SplitterWidth;
             if (max < min) max = min;
             if (target < min) target = min;
             if (target > max) target = max;
-            splitOutput.SplitterDistance = target;
+            if (target > 0)
+            {
+                try { splitOutput.SplitterDistance = target; } catch { /* ignore */ }
+            }
         };
 
         _grid = new DataGridView
