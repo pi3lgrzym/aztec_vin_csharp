@@ -1,0 +1,349 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows.Forms;
+
+namespace AztecDR;
+
+public partial class MainForm : Form
+{
+    private TextBox _input = null!;
+    private DataGridView _grid = null!;
+    private Button _btnDecode = null!;
+    private Button _btnClear = null!;
+    private Button _btnLoad = null!;
+    private Button _btnCopy = null!;
+    private Button _btnExport = null!;
+    private CheckBox _autoDecode = null!;
+    private Label _status = null!;
+
+    public MainForm()
+    {
+        InitializeComponent();
+        Text = "Dekoder Aztec - Polski Dowod Rejestracyjny";
+        Width = 1100;
+        Height = 760;
+        StartPosition = FormStartPosition.CenterScreen;
+        Font = new Font("Segoe UI", 9.5f);
+
+        BuildUi();
+        _input.Focus();
+    }
+
+    private void BuildUi()
+    {
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 5,
+            Padding = new Padding(12),
+        };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 30));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 70));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        // Naglowek
+        var header = new Panel { Dock = DockStyle.Fill, Height = 64, Padding = new Padding(0, 0, 0, 8) };
+        var title = new Label
+        {
+            Text = "Dekoder kodu Aztec z polskiego dowodu rejestracyjnego",
+            Font = new Font("Segoe UI", 13f, FontStyle.Bold),
+            AutoSize = true,
+            Location = new Point(0, 0),
+        };
+        var hint = new Label
+        {
+            Text = "Ustaw kursor w polu ponizej i zeskanuj kod Aztec skanerem 2D " +
+                   "(skaner zachowuje sie jak klawiatura). Mozesz tez wkleic dane recznie i wcisnac \"Dekoduj\" lub Ctrl+Enter.",
+            AutoSize = false,
+            Width = 1050,
+            Height = 32,
+            Location = new Point(0, 28),
+            ForeColor = Color.FromArgb(85, 85, 85),
+        };
+        header.Controls.Add(title);
+        header.Controls.Add(hint);
+        header.Height = 64;
+        root.Controls.Add(header, 0, 0);
+
+        // Input
+        var inputGroup = new GroupBox
+        {
+            Text = "Surowe dane ze skanera (Base64)",
+            Dock = DockStyle.Fill,
+        };
+        _input = new TextBox
+        {
+            Multiline = true,
+            Dock = DockStyle.Fill,
+            Font = new Font("Consolas", 10f),
+            ScrollBars = ScrollBars.Vertical,
+            AcceptsReturn = false,
+            WordWrap = true,
+        };
+        _input.KeyDown += OnInputKeyDown;
+        _input.TextChanged += OnInputTextChanged;
+        inputGroup.Controls.Add(_input);
+        root.Controls.Add(inputGroup, 0, 1);
+
+        // Pasek przyciskow input
+        var btnPanel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Height = 38,
+            FlowDirection = FlowDirection.LeftToRight,
+            Padding = new Padding(0, 6, 0, 6),
+        };
+        _btnDecode = new Button { Text = "Dekoduj  (Ctrl+Enter)", Width = 170, Height = 28 };
+        _btnClear  = new Button { Text = "Wyczysc",              Width = 100, Height = 28 };
+        _btnLoad   = new Button { Text = "Wczytaj z pliku...",   Width = 150, Height = 28 };
+        _autoDecode = new CheckBox
+        {
+            Text = "Automatyczne dekodowanie po skanie",
+            Checked = true,
+            Width = 280,
+            Height = 28,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Margin = new Padding(40, 4, 0, 0),
+        };
+        _btnDecode.Click += (_, _) => DecodeNow();
+        _btnClear.Click  += OnClear;
+        _btnLoad.Click   += OnLoadFromFile;
+
+        btnPanel.Controls.Add(_btnDecode);
+        btnPanel.Controls.Add(_btnClear);
+        btnPanel.Controls.Add(_btnLoad);
+        btnPanel.Controls.Add(_autoDecode);
+        btnPanel.Height = 38;
+        root.Controls.Add(btnPanel, 0, 2);
+
+        // Output - tabela
+        var outputGroup = new GroupBox { Text = "Zdekodowane pola", Dock = DockStyle.Fill };
+        var outerPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+        };
+        outerPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        outerPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        outerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        _grid = new DataGridView
+        {
+            Dock = DockStyle.Fill,
+            ReadOnly = true,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false,
+            RowHeadersVisible = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+            BackgroundColor = Color.White,
+            BorderStyle = BorderStyle.None,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            Font = new Font("Segoe UI", 10f),
+        };
+        _grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "Label", HeaderText = "Pole", FillWeight = 35,
+            DefaultCellStyle = new DataGridViewCellStyle { ForeColor = Color.FromArgb(85, 85, 85) },
+        });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "Value", HeaderText = "Wartosc", FillWeight = 65,
+            DefaultCellStyle = new DataGridViewCellStyle { Font = new Font("Segoe UI", 10f, FontStyle.Bold) },
+        });
+        outerPanel.Controls.Add(_grid, 0, 0);
+
+        var outBtns = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Height = 38,
+            FlowDirection = FlowDirection.LeftToRight,
+            Padding = new Padding(0, 6, 0, 0),
+        };
+        _btnCopy   = new Button { Text = "Kopiuj wynik",       Width = 130, Height = 28 };
+        _btnExport = new Button { Text = "Eksport do pliku...", Width = 160, Height = 28 };
+        _btnCopy.Click   += OnCopyOutput;
+        _btnExport.Click += OnExport;
+        outBtns.Controls.Add(_btnCopy);
+        outBtns.Controls.Add(_btnExport);
+        outBtns.Height = 38;
+        outerPanel.Controls.Add(outBtns, 0, 1);
+
+        outputGroup.Controls.Add(outerPanel);
+        root.Controls.Add(outputGroup, 0, 3);
+
+        // Status bar
+        _status = new Label
+        {
+            Text = "Gotowy. Zeskanuj kod Aztec.",
+            Dock = DockStyle.Fill,
+            Height = 24,
+            Padding = new Padding(4, 4, 4, 4),
+            ForeColor = Color.FromArgb(46, 125, 50),
+        };
+        root.Controls.Add(_status, 0, 4);
+
+        Controls.Add(root);
+    }
+
+    private void OnInputKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Control && (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Return))
+        {
+            DecodeNow();
+            e.SuppressKeyPress = true;
+        }
+    }
+
+    private void OnInputTextChanged(object? sender, EventArgs e)
+    {
+        if (!_autoDecode.Checked) return;
+        // Skaner zwykle dodaje Enter/CR/LF na koncu skanu - to jest nasz sygnal.
+        var t = _input.Text;
+        if (t.Contains('\n') || t.Contains('\r'))
+        {
+            DecodeNow();
+        }
+    }
+
+    private void OnClear(object? sender, EventArgs e)
+    {
+        _input.Clear();
+        _grid.Rows.Clear();
+        SetStatus("Wyczyszczono.", false);
+        _input.Focus();
+    }
+
+    private void OnCopyOutput(object? sender, EventArgs e)
+    {
+        var sb = new StringBuilder();
+        foreach (DataGridViewRow row in _grid.Rows)
+        {
+            sb.AppendLine($"{row.Cells[0].Value}: {row.Cells[1].Value}");
+        }
+        if (sb.Length == 0) return;
+        Clipboard.SetText(sb.ToString());
+        SetStatus("Skopiowano wynik do schowka.", false);
+    }
+
+    private void OnExport(object? sender, EventArgs e)
+    {
+        if (_grid.Rows.Count == 0) return;
+        using var sfd = new SaveFileDialog
+        {
+            Title = "Eksport zdekodowanych danych",
+            Filter = "Plik tekstowy (*.txt)|*.txt|Plik CSV (*.csv)|*.csv|Plik JSON (*.json)|*.json",
+            FileName = "dowod_rejestracyjny",
+            DefaultExt = "txt",
+        };
+        if (sfd.ShowDialog(this) != DialogResult.OK) return;
+
+        string ext = Path.GetExtension(sfd.FileName).ToLowerInvariant();
+        var sb = new StringBuilder();
+
+        if (ext == ".csv")
+        {
+            sb.AppendLine("Pole;Wartosc");
+            foreach (DataGridViewRow row in _grid.Rows)
+            {
+                sb.Append('"').Append(row.Cells[0].Value?.ToString()?.Replace("\"", "\"\"")).Append("\";");
+                sb.Append('"').Append(row.Cells[1].Value?.ToString()?.Replace("\"", "\"\"")).Append('"');
+                sb.AppendLine();
+            }
+        }
+        else if (ext == ".json")
+        {
+            sb.AppendLine("{");
+            for (int i = 0; i < _grid.Rows.Count; i++)
+            {
+                var row = _grid.Rows[i];
+                string lbl = row.Cells[0].Value?.ToString() ?? "";
+                string val = row.Cells[1].Value?.ToString() ?? "";
+                sb.Append("  \"").Append(JsonEscape(lbl)).Append("\": \"").Append(JsonEscape(val)).Append('"');
+                if (i < _grid.Rows.Count - 1) sb.Append(',');
+                sb.AppendLine();
+            }
+            sb.AppendLine("}");
+        }
+        else
+        {
+            foreach (DataGridViewRow row in _grid.Rows)
+            {
+                sb.AppendLine($"{row.Cells[0].Value}: {row.Cells[1].Value}");
+            }
+        }
+
+        File.WriteAllText(sfd.FileName, sb.ToString(), new UTF8Encoding(true));
+        SetStatus($"Zapisano: {sfd.FileName}", false);
+    }
+
+    private static string JsonEscape(string s) =>
+        s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t");
+
+    private void OnLoadFromFile(object? sender, EventArgs e)
+    {
+        using var ofd = new OpenFileDialog
+        {
+            Title = "Wczytaj plik z kodem Aztec",
+            Filter = "Pliki tekstowe (*.txt)|*.txt|Wszystkie pliki (*.*)|*.*",
+        };
+        if (ofd.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            _input.Text = File.ReadAllText(ofd.FileName);
+            DecodeNow();
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Nie mozna otworzyc pliku: " + ex.Message, true);
+        }
+    }
+
+    private void DecodeNow()
+    {
+        string raw = _input.Text.Trim();
+        if (string.IsNullOrEmpty(raw))
+        {
+            _grid.Rows.Clear();
+            SetStatus("Brak danych wejsciowych.", true);
+            return;
+        }
+
+        var res = AztecDecoder.Decode(raw);
+        _grid.Rows.Clear();
+
+        if (!res.Ok)
+        {
+            SetStatus("Blad: " + res.Error, true);
+            return;
+        }
+
+        foreach (var f in res.Fields)
+        {
+            int rowIdx = _grid.Rows.Add(f.Label, string.IsNullOrEmpty(f.Value) || f.Value == "---" ? "(puste)" : f.Value);
+            if (string.IsNullOrEmpty(f.Value) || f.Value == "---")
+            {
+                _grid.Rows[rowIdx].Cells[1].Style.ForeColor = Color.Silver;
+                _grid.Rows[rowIdx].Cells[1].Style.Font = new Font("Segoe UI", 10f, FontStyle.Italic);
+            }
+        }
+
+        SetStatus($"Zdekodowano {res.Fields.Count} pol ({res.Raw.Length} bajtow danych).", false);
+    }
+
+    private void SetStatus(string msg, bool error)
+    {
+        _status.Text = msg;
+        _status.ForeColor = error ? Color.FromArgb(198, 40, 40) : Color.FromArgb(46, 125, 50);
+        _status.Font = new Font("Segoe UI", 9.5f, error ? FontStyle.Bold : FontStyle.Regular);
+    }
+}
