@@ -16,8 +16,17 @@ public partial class MainForm : Form
     private Button _btnLoad = null!;
     private Button _btnCopy = null!;
     private Button _btnExport = null!;
+    private Button _btnCopyVin = null!;
     private CheckBox _autoDecode = null!;
     private Label _status = null!;
+    private string _lastVin = "";
+
+    // Indeksy pol wyswietlanych w wynikach (pozostale ukryte).
+    // Kolejnosc tutaj = kolejnosc wyswietlania.
+    // 7=A numer rej., 8=D.1 marka, 9=D.2 typ, 12=D.3 model, 13=E VIN,
+    // 49=P.2 maks. moc, 50=P.3 paliwo, 56=Rok produkcji.
+    private static readonly int[] VisibleFieldIndices = { 7, 8, 9, 12, 13, 49, 50, 56 };
+    private const int VinFieldIndex = 13;
 
     public MainForm()
     {
@@ -170,9 +179,21 @@ public partial class MainForm : Form
             Padding = new Padding(0, 6, 0, 0),
         };
         _btnCopy   = new Button { Text = "Kopiuj wynik",       Width = 130, Height = 28 };
+        _btnCopyVin = new Button
+        {
+            Text = "Kopiuj VIN do schowka",
+            Width = 180,
+            Height = 28,
+            BackColor = Color.FromArgb(46, 125, 50),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+        };
         _btnExport = new Button { Text = "Eksport do pliku...", Width = 160, Height = 28 };
         _btnCopy.Click   += OnCopyOutput;
+        _btnCopyVin.Click += OnCopyVin;
         _btnExport.Click += OnExport;
+        outBtns.Controls.Add(_btnCopyVin);
         outBtns.Controls.Add(_btnCopy);
         outBtns.Controls.Add(_btnExport);
         outBtns.Height = 38;
@@ -327,17 +348,68 @@ public partial class MainForm : Form
             return;
         }
 
-        foreach (var f in res.Fields)
+        // Pokaz tylko wybrane pola (w ustalonej kolejnosci).
+        _lastVin = "";
+        foreach (int idx in VisibleFieldIndices)
         {
-            int rowIdx = _grid.Rows.Add(f.Label, string.IsNullOrEmpty(f.Value) || f.Value == "---" ? "(puste)" : f.Value);
+            if (idx >= res.Fields.Count) continue;
+            var f = res.Fields[idx];
+            string display = string.IsNullOrEmpty(f.Value) || f.Value == "---"
+                ? "(puste)" : f.Value;
+            int rowIdx = _grid.Rows.Add(f.Label, display);
             if (string.IsNullOrEmpty(f.Value) || f.Value == "---")
             {
                 _grid.Rows[rowIdx].Cells[1].Style.ForeColor = Color.Silver;
                 _grid.Rows[rowIdx].Cells[1].Style.Font = new Font("Segoe UI", 10f, FontStyle.Italic);
             }
+            if (idx == VinFieldIndex && !string.IsNullOrEmpty(f.Value) && f.Value != "---")
+            {
+                _lastVin = f.Value;
+            }
         }
 
-        SetStatus($"Zdekodowano {res.Fields.Count} pol ({res.Raw.Length} bajtow danych).", false);
+        // Auto-copy VIN do schowka
+        string vinMsg;
+        if (!string.IsNullOrEmpty(_lastVin))
+        {
+            try
+            {
+                Clipboard.SetText(_lastVin);
+                vinMsg = $"VIN skopiowany do schowka: {_lastVin}";
+            }
+            catch
+            {
+                vinMsg = $"VIN: {_lastVin} (nie udalo sie skopiowac do schowka)";
+            }
+        }
+        else
+        {
+            vinMsg = "Brak numeru VIN w danych";
+        }
+
+        // Wyczysc pole wejsciowe i ustaw fokus - gotowe na kolejny skan
+        _input.Clear();
+        _input.Focus();
+
+        SetStatus($"Zdekodowano. {vinMsg}. Gotowe na kolejny skan.", false);
+    }
+
+    private void OnCopyVin(object? sender, EventArgs e)
+    {
+        if (string.IsNullOrEmpty(_lastVin))
+        {
+            SetStatus("Brak numeru VIN do skopiowania.", true);
+            return;
+        }
+        try
+        {
+            Clipboard.SetText(_lastVin);
+            SetStatus($"Skopiowano VIN do schowka: {_lastVin}", false);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Nie udalo sie skopiowac do schowka: " + ex.Message, true);
+        }
     }
 
     private void SetStatus(string msg, bool error)
